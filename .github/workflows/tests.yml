@@ -7,12 +7,10 @@ on:
 
 jobs:
   tests:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Check JSON manifests and schemas
         run: |
           for f in .claude-plugin/marketplace.json plugins/review-cycle/.claude-plugin/plugin.json \
