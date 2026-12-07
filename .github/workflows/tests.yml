@@ -1,0 +1,25 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check JSON manifests and schemas
+        run: |
+          for f in .claude-plugin/marketplace.json plugins/review-cycle/.claude-plugin/plugin.json \
+                   plugins/review-cycle/hooks/hooks.json plugins/review-cycle/schemas/*.json; do
+            jq -e . "$f" > /dev/null || { echo "invalid JSON: $f"; exit 1; }
+          done
+      - name: Check shell syntax
+        run: for f in plugins/review-cycle/scripts/*.sh tests/run.sh; do bash -n "$f"; done
+      - name: State-machine tests (fake codex)
+        run: bash tests/run.sh

@@ -1,12 +1,18 @@
 {
   "name": "review-cycle",
-  "owner": { "name": "Vitaly Glibin" },
+  "owner": { "name": "Vitaly Glibin", "url": "https://github.com/glibin" },
   "metadata": { "description": "Implement → Codex review → fix loop for Claude Code" },
   "plugins": [
     {
       "name": "review-cycle",
       "source": "./plugins/review-cycle",
-      "description": "Implement → Codex review → fix, repeated up to N times, with a supervisor for non-converging loops and /simplify on a clean review"
+      "displayName": "Review Cycle: Codex review loop",
+      "description": "Automated code review loop for Claude Code: Codex reviews every change, Claude fixes the findings, up to N rounds; a supervisor catches non-converging loops and proposes simpler designs; /simplify runs on a clean review.",
+      "category": "code-review",
+      "tags": ["code-review", "codex", "review-loop", "hooks", "automation", "quality"],
+      "homepage": "https://github.com/glibin/review-cycle",
+      "repository": "https://github.com/glibin/review-cycle",
+      "license": "MIT"
     }
   ]
 }

@@ -1,18 +1,38 @@
 {
   "name": "review-cycle",
+  "displayName": "Review Cycle: Codex review loop",
   "version": "0.5.0",
-  "description": "Implement → Codex review → fix, repeated up to N times, with a supervisor for non-converging loops and /simplify on a clean review",
+  "description": "Automated code review loop for Claude Code: Codex reviews every change, Claude fixes the findings, up to N rounds; a supervisor catches non-converging loops and proposes simpler designs; /simplify runs on a clean review.",
   "author": {
-    "name": "Vitaly Glibin"
+    "name": "Vitaly Glibin",
+    "url": "https://github.com/glibin"
   },
+  "homepage": "https://github.com/glibin/review-cycle",
+  "repository": "https://github.com/glibin/review-cycle",
+  "documentationUrl": "https://github.com/glibin/review-cycle#readme",
+  "supportUrl": "https://github.com/glibin/review-cycle/issues",
+  "license": "MIT",
   "keywords": [
     "code-review",
+    "review-loop",
     "codex",
-    "loop",
-    "supervisor",
-    "simplify"
+    "openai-codex",
+    "second-opinion",
+    "cross-model-review",
+    "ai-code-review",
+    "stop-hook",
+    "hooks",
+    "automation",
+    "quality",
+    "refactoring",
+    "simplify",
+    "supervisor"
   ],
-  "license": "MIT",
-  "homepage": "https://github.com/glibin/review-cycle",
-  "repository": "https://github.com/glibin/review-cycle"
+  "icon": ".claude-plugin/icon.png",
+  "network": {
+    "hosts": [
+      "api.openai.com",
+      "chatgpt.com"
+    ]
+  }
 }

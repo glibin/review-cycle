@@ -1,11 +1,26 @@
 # review-cycle
 
-A Claude Code plugin that runs **implement → Codex review → fix** in a loop, up to N rounds, and finishes
-with `/simplify` once a review comes back clean.
+[![tests](https://github.com/glibin/review-cycle/actions/workflows/tests.yml/badge.svg)](https://github.com/glibin/review-cycle/actions/workflows/tests.yml)
+[![version](https://img.shields.io/github/v/tag/glibin/review-cycle?label=version)](CHANGELOG.md)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+![review-cycle: implement → Codex review → fix ↺ → /simplify](.github/assets/social-preview.png)
+
+An automated **code review loop for Claude Code**. Claude implements a task, **OpenAI Codex reviews the
+change** as an independent second opinion, Claude fixes the findings, and the loop repeats, up to N rounds,
+until the review comes back clean. Then `/simplify` tidies the result.
 
 ```
 /review-cycle:start --max 3 Add rate limiting to the public API, with tests
 ```
+
+- **Cross-model review on autopilot:** no copy-pasting diffs between tools; every round is reviewed
+  against the full history of earlier findings and fixes.
+- **Long reviews work:** Codex runs inside a Stop hook, not the Bash tool, so 15-minute reviews complete.
+- **A supervisor for loops that don't converge:** it spots recurring bug classes and proposes removing
+  the cause (simpler design or smaller scope) instead of yet another patch.
+- **Your decisions stick:** choices you make mid-loop are binding for every later review.
+- **Adjustable while running:** add rounds, change the severity threshold, resume a finished loop.
 
 Claude implements the task and ends its turn. A Stop hook then runs [Codex](https://github.com/openai/codex)
 as an independent reviewer, hands blocking findings back to Claude, and repeats until the review is clean
@@ -179,6 +194,47 @@ excluded from the reviewed diff.
 - Codex runs in a read-only sandbox and cannot run builds that write files. It may say it relied on
   existing logs: run your full test suite before merging.
 - `/simplify` may finish its edits after the loop has ended. Those edits are not reviewed by Codex.
+
+## What a run looks like
+
+An excerpt of `.claude/review-cycle/review-cycle.log` from a real loop on a large, tricky change (a rich-text
+editor on two platforms), where the round limit was raised along the way:
+
+```
+review 1/3: codex exit=0 elapsed=457s
+review 1/3: blocking=9 total=9
+review 2/3: blocking=10 total=10
+review 3/5: blocking=8 total=8
+review 4/5: blocking=8 total=8
+supervisor 4: decision=rethink (58s)     ← same bug class every round: remove its cause
+…
+review 9/10: blocking=7 total=7
+supervisor 9: decision=escalate (102s)   ← the best fix is a scope cut: Claude asks you
+…
+set: {"max_iterations":13,"min_severity":"high"}
+review 13/13: blocking=0 total=5
+finish: review-cycle: ✅ done — 13 review round(s), last one clean, /simplify applied.
+```
+
+The follow-up changes, scoped by the decisions from that loop, were clean after three rounds and after two.
+
+## FAQ
+
+**Why Codex and not another Claude?** A different model family has different blind spots, which is the
+point of a second opinion. The reviewer runs in a read-only sandbox, so it cannot change your code.
+
+**What does it cost?** Each round is one `codex exec` call (plus an occasional supervisor call) on your own
+Codex account. Claude's fixes use your Claude Code session as usual.
+
+**How long does a round take?** Codex reviews take roughly 2–15 minutes depending on the size of the
+change; the status line shows that the hook is working, and `tail -f .claude/review-cycle/codex.log` shows
+live output.
+
+**Does it work on an existing branch?** Yes: `/review-cycle:start --base main` with no task text reviews
+everything since the branch point, including uncommitted work.
+
+**Can I stop it?** `/review-cycle:cancel` at any time. If anything goes wrong inside the hook, it lets
+Claude stop rather than trapping the session.
 
 ## Development
 
