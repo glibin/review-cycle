@@ -1,0 +1,12 @@
+{
+  "name": "review-cycle",
+  "owner": { "name": "Vitaly Glibin" },
+  "metadata": { "description": "Implement → Codex review → fix loop for Claude Code" },
+  "plugins": [
+    {
+      "name": "review-cycle",
+      "source": "./plugins/review-cycle",
+      "description": "Implement → Codex review → fix, repeated up to N times, with a supervisor for non-converging loops and /simplify on a clean review"
+    }
+  ]
+}

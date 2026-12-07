@@ -1,0 +1,17 @@
+{
+  "description": "review-cycle: runs Codex review (and a supervisor when the loop stalls) on Stop and drives the review → fix → simplify loop",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "REVIEW_CYCLE_HOOK_TIMEOUT=3600 bash \"${CLAUDE_PLUGIN_ROOT}/scripts/stop-hook.sh\"",
+            "timeout": 3600,
+            "statusMessage": "review-cycle: Codex review / supervisor (tail -f .claude/review-cycle/codex.log)…"
+          }
+        ]
+      }
+    ]
+  }
+}
