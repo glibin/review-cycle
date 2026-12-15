@@ -30,6 +30,8 @@ case "${FAKE:-clean}" in
   clean)  echo '{"verdict":"approve","summary":"ok","findings":[{"severity":"low","file":"a.txt","line":1,"title":"nit","details":"d","suggested_fix":"f"}]}' > "$out" ;;
   issues) echo '{"verdict":"needs_changes","summary":"bugs","findings":[{"severity":"high","file":"a.txt","line":1,"title":"Bug one","details":"d","suggested_fix":"f"},{"severity":"medium","file":"a.txt","line":2,"title":"Bug two","details":"d","suggested_fix":"f"}]}' > "$out" ;;
   fail)   echo "boom" >&2; exit 3 ;;
+  hang)   # like the npm launcher: a wrapper whose real work runs in a child process
+          sleep 300 & echo "$! $$" > "$FAKE_PIDS"; wait ;;
 esac
 FAKE_EOF
 chmod +x "$TMP/bin/codex"
@@ -162,7 +164,50 @@ FAKE=issues hook; respond 1
 FAKE=issues FAKE_SUP=fail hook
 check "supervisor failure → plain fixing round" [ "$(decision)" = block -a "$(phase)" = fixing ]
 
-# 8. /review-cycle:set on an active loop
+# 8. a hanging Codex: the timeout stops it (even with SIGALRM ignored by the parent) and its child
+alive() { local p; for p in $(cat "$FAKE_PIDS" 2>/dev/null); do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+export FAKE_PIDS="$TMP/codex.pids"
+new_repo hang
+start >/dev/null
+OUT="$(printf '{"session_id":"S1","transcript_path":"%s","cwd":"%s"}' "$TR" "$REPO" \
+  | FAKE=hang REVIEW_CYCLE_CODEX_TIMEOUT=2 CLAUDE_PROJECT_DIR="$REPO" \
+    perl -e '$SIG{ALRM} = "IGNORE"; exec @ARGV' bash "$ROOT/scripts/stop-hook.sh")"
+check "hanging codex → timed out, retry offered" reason_has "timed out after 2s"
+sleep 1
+check "hanging codex and its child are gone" bash -c "! { $(declare -f alive); FAKE_PIDS='$FAKE_PIDS' alive; }"
+
+# 9. the hook itself is killed (Claude Code's hook timeout): codex stops, state is kept for --resume
+new_repo killed
+start --max 3 >/dev/null
+FAKE=issues hook; respond 1
+rm -f "$FAKE_PIDS"
+printf '{"session_id":"S1","transcript_path":"%s","cwd":"%s"}' "$TR" "$REPO" \
+  | FAKE=hang CLAUDE_PROJECT_DIR="$REPO" bash "$ROOT/scripts/stop-hook.sh" > "$TMP/killed.out" &
+HOOK_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$FAKE_PIDS" ] && break; sleep 0.5; done
+kill -TERM "$HOOK_PID"; wait "$HOOK_PID"; sleep 1
+OUT="$(cat "$TMP/killed.out")"
+check "killed hook → valid JSON, stop allowed" [ "$OUT" = "{}" ]
+check "killed hook → codex and its child are gone" bash -c "! { $(declare -f alive); FAKE_PIDS='$FAKE_PIDS' alive; }"
+check "killed hook → state saved to last-state.json" [ ! -f "$RC/state.json" -a "$(jq .iteration "$RC/last-state.json")" = 1 ]
+start --resume --max 3 >/dev/null
+FAKE=clean hook
+check "resume after a killed hook re-runs the lost review" reason_has "review 2/3 found no blocking"
+
+new_repo killed0
+start >/dev/null
+rm -f "$FAKE_PIDS"
+printf '{"session_id":"S1","transcript_path":"%s","cwd":"%s"}' "$TR" "$REPO" \
+  | FAKE=hang CLAUDE_PROJECT_DIR="$REPO" bash "$ROOT/scripts/stop-hook.sh" > /dev/null &
+HOOK_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$FAKE_PIDS" ] && break; sleep 0.5; done
+kill -TERM "$HOOK_PID"; wait "$HOOK_PID"
+start --resume >/dev/null
+check "resume after a killed first review → implementing" [ "$(phase)" = implementing ]
+FAKE=clean hook
+check "…and review 1 runs again" reason_has "review 1/"
+
+# 10. /review-cycle:set on an active loop
 new_repo set
 start --max 2 >/dev/null
 (cd "$REPO" && bash "$ROOT/scripts/set.sh" --max 5 --severity high --no-simplify) >/dev/null

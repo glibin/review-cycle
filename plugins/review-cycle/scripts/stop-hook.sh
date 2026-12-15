@@ -61,8 +61,32 @@ finish() {
   allow "$1"
 }
 
-# Fail open: if we ever exit without a decision, allow the stop and drop the state.
-trap '[ "$EMITTED" = 1 ] || { log "ERROR: exited without a decision — failing open"; rm -f "$STATE"; echo "{}"; }' EXIT
+# Fail open: if we ever exit without a decision, allow the stop and drop the active state,
+# but keep a copy in last-state.json so the loop can be continued with --resume.
+fail_open() {
+  [ "$EMITTED" = 1 ] && return
+  EMITTED=1
+  log "ERROR: exited without a decision — failing open"
+  if [ -f "$STATE" ] && jq --arg m "review-cycle: the hook failed or was stopped (round $(st .iteration) done); continue with /review-cycle:start --resume" \
+      '.finished_at = (now | todate) | .finish_message = $m' "$STATE" > "$RC_DIR/last-state.json.tmp" 2>/dev/null; then
+    mv "$RC_DIR/last-state.json.tmp" "$RC_DIR/last-state.json"
+    log "state saved to last-state.json — continue with: /review-cycle:start --resume"
+  fi
+  rm -f "$STATE" "$RC_DIR/last-state.json.tmp"
+  echo "{}"
+}
+trap fail_open EXIT
+
+# Claude Code kills the hook on its timeout: stop Codex (the watchdog takes its whole process
+# group down) and fail open through the EXIT trap.
+on_signal() {
+  log "hook got SIG$1 (hook timeout or cancel) — stopping codex"
+  [ -n "${CODEX_PID:-}" ] && kill -TERM "$CODEX_PID" 2>/dev/null
+  exit 143
+}
+trap 'on_signal TERM' TERM
+trap 'on_signal INT' INT
+trap 'on_signal HUP' HUP
 
 # ── guards ──────────────────────────────────────────────────────────────────
 [ -f "$STATE" ] || allow
@@ -184,9 +208,18 @@ run_review() {
   # shellcheck disable=SC2206  # intentional word splitting of user-provided extra args
   [ -n "${REVIEW_CYCLE_CODEX_ARGS:-}" ] && extra_args=(${REVIEW_CYCLE_CODEX_ARGS})
 
-  log "review $LBL: starting codex (base=$BASE)"
+  # Never outlive the hook: Claude Code kills it at its timeout and the round would be lost.
+  local timeout left
+  timeout="${REVIEW_CYCLE_CODEX_TIMEOUT:-1500}"
+  left="$(hook_time_left)"
+  if [ "$left" -lt "$timeout" ]; then
+    timeout="$left"
+    [ "$timeout" -lt 60 ] && timeout=60
+  fi
+
+  log "review $LBL: starting codex (base=$BASE, timeout ${timeout}s)"
   started=$(date +%s)
-  run_codex "${REVIEW_CYCLE_CODEX_TIMEOUT:-1500}" "$PLUGIN_ROOT/schemas/review.schema.json" \
+  run_codex "$timeout" "$PLUGIN_ROOT/schemas/review.schema.json" \
     "$json" "$prompt" "$CODEX_LOG" ${model_args[@]+"${model_args[@]}"} ${extra_args[@]+"${extra_args[@]}"} || rc=$?
   elapsed=$(( $(date +%s) - started ))
   cp "$CODEX_LOG" "$RUN_DIR/codex-$k.log" 2>/dev/null || true
@@ -198,7 +231,7 @@ run_review() {
     st_update --argjson f "$failures" '.failures = $f'
     local tail_log
     tail_log="$(tail -n 15 "$CODEX_LOG" 2>/dev/null)"
-    [ "$rc" -eq 142 ] && tail_log="(timed out after ${REVIEW_CYCLE_CODEX_TIMEOUT:-1500}s)
+    [ "$rc" -eq 142 ] && tail_log="(timed out after ${timeout}s)
 $tail_log"
     if [ "$failures" -ge 2 ]; then
       finish "review-cycle: Codex review $k failed twice (exit $rc) — loop stopped. Log: $RUN_DIR/codex-$k.log"

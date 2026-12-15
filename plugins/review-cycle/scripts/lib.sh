@@ -42,17 +42,31 @@ changed_files() {
 }
 
 # run_codex <timeout_s> <schema> <out_json> <prompt_file> <log_file> [extra codex args...]
-# Read-only sandbox, prompt via stdin, structured output. Returns codex's exit code (142 = timeout).
+# Read-only sandbox, prompt via stdin, structured output. Returns codex's exit code
+# (142 = timed out, 143 = stopped because the hook was killed).
+# Codex runs under watchdog.pl in its own process group, in the background, so that the hook's
+# signal trap can stop it at once (bash runs traps only after a foreground child exits).
+CODEX_PID=""
 run_codex() {
-  local timeout="$1" schema="$2" out="$3" prompt="$4" logf="$5"
+  local timeout="$1" schema="$2" out="$3" prompt="$4" logf="$5" rc=0
   shift 5
   rm -f "$out"
   (
     cd "$PROJECT_DIR" &&
-      GIT_OPTIONAL_LOCKS=0 perl -e '$t = shift; alarm $t; exec @ARGV or die "exec failed: $!\n"' \
-        "$timeout" codex exec -s read-only --ephemeral --color never \
+      GIT_OPTIONAL_LOCKS=0 exec perl "$PLUGIN_ROOT/scripts/watchdog.pl" "$timeout" \
+        codex exec -s read-only --ephemeral --color never \
         --output-schema "$schema" -o "$out" "$@" - < "$prompt" > "$logf" 2>&1
-  )
+  ) &
+  CODEX_PID=$!
+  wait "$CODEX_PID" || rc=$?
+  CODEX_PID=""
+  return "$rc"
+}
+
+# hook_time_left — seconds left before Claude Code kills this hook (hooks.json timeout),
+# keeping a margin to write the result.
+hook_time_left() {
+  echo $(( ${REVIEW_CYCLE_HOOK_TIMEOUT:-1800} - ($(date +%s) - HOOK_STARTED) - 90 ))
 }
 
 # decisions_section <review|supervisor> — binding user decisions made during the loop.

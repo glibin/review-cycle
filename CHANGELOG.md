@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.1 — 2026-12-15
+
+Fixes found in real use:
+
+- The review timeout (`REVIEW_CYCLE_CODEX_TIMEOUT`) did not stop Codex: the npm `codex` launcher can
+  run the native binary as a child process that survives `alarm`, and an inherited ignored SIGALRM
+  turns `alarm` into a no-op. Codex now runs under `scripts/watchdog.pl`, which stops its whole
+  process group with TERM, then KILL. A hung review no longer runs into Claude Code's one-hour hook
+  timeout.
+- The review timeout is capped by the time left in the hook, so the hook finishes before Claude Code
+  would kill it.
+- If the hook fails or is killed anyway, it stops Codex and saves the loop to `last-state.json`, so
+  `/review-cycle:start --resume` continues it. Before, the state was deleted.
+- `--resume` after a loop that was stopped during its first review restarts that review.
+
 ## 0.5.0 — 2026-12-07
 
 First public release.

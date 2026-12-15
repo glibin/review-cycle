@@ -92,7 +92,7 @@ run_supervisor() {
   local k="$1" prompt json md rc=0 started elapsed remaining timeout args=()
 
   # Stay inside the hook's own time budget (old sessions may still run with the 1800s timeout).
-  remaining=$(( ${REVIEW_CYCLE_HOOK_TIMEOUT:-1800} - ($(date +%s) - HOOK_STARTED) - 60 ))
+  remaining="$(hook_time_left)"
   timeout="${REVIEW_CYCLE_SUPERVISOR_TIMEOUT:-600}"
   [ "$remaining" -lt "$timeout" ] && timeout="$remaining"
   if [ "$timeout" -lt 120 ]; then

@@ -187,7 +187,10 @@ excluded from the reviewed diff.
 
 - The hook always prints valid JSON. On any internal error it lets Claude stop and drops the loop state
   (fail-open), so you are never trapped.
-- If Codex fails, the hook retries once, then stops with the path to the log.
+- Codex runs under a watchdog: on `REVIEW_CYCLE_CODEX_TIMEOUT` its whole process group is stopped. If it
+  fails or times out, the hook retries once, then stops with the path to the log.
+- If the hook itself fails or is killed, the loop is saved to `last-state.json`; continue it with
+  `/review-cycle:start --resume`.
 - A loop belongs to the session that started it; other Claude sessions in the same project are not affected.
 - Before asking you a question mid-round, Claude creates `.claude/review-cycle/hold`, so that stop does not
   advance the loop.

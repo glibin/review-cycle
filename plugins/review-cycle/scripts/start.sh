@@ -58,7 +58,8 @@ if [ "$RESUME" = true ]; then
   [ "$MAX_SET" = true ] || MAX=$(( ITER + 1 ))
   [ "$MAX" -gt "$ITER" ] || die "--max must be greater than the rounds already done ($ITER)"
   jq --arg sid "$SESSION" --argjson max "$MAX" \
-    '.phase = "fixing" | .max_iterations = $max | .failures = 0 | .nudges = 0
+    '.phase = (if (.iteration // 0) == 0 then "implementing" else "fixing" end)
+     | .max_iterations = $max | .failures = 0 | .nudges = 0
      | .session_id = (if $sid == "" then .session_id else $sid end)
      | .resumed = ((.resumed // 0) + 1) | del(.finished_at, .finish_message)' "$LAST" > "$STATE"
   ID="$(jq -r .id "$STATE")"
