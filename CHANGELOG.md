@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.0 — 2026-12-18
+
+- **Codex plugin** (`codex-plugins/review-cycle`): the same loop with the roles swapped. Codex implements,
+  Claude (`claude -p`, read-only tools) reviews and supervises. Install with
+  `codex plugin marketplace add glibin/review-cycle`; skills `$review-cycle:start|status|set|cancel`.
+- Both plugins share one core; host-specific behaviour is in `scripts/host.sh`. `tools/sync-shared.sh`
+  keeps the copies in sync, and CI checks it.
+- The watchdog now also stops the reviewer when the hook dies without running its traps (for example
+  when the host SIGKILLs the hook's process group).
+- A reviewer that is itself an agent with this plugin installed no longer runs the loop's Stop hook
+  (`REVIEW_CYCLE_NESTED`).
+- Scripts find the plugin from their own location instead of `CLAUDE_PLUGIN_ROOT`, which may belong to
+  another plugin.
+
 ## 0.5.1 — 2026-12-15
 
 Fixes found in real use:

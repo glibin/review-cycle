@@ -1,0 +1,17 @@
+{
+  "description": "review-cycle: runs a Claude review (and a supervisor when the loop stalls) on Stop and drives the review → fix loop",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "REVIEW_CYCLE_HOOK_TIMEOUT=3600 bash \"${PLUGIN_ROOT}/scripts/stop-hook.sh\"",
+            "timeout": 3600,
+            "statusMessage": "review-cycle: Claude review / supervisor (tail -f .review-cycle/claude.log)…"
+          }
+        ]
+      }
+    ]
+  }
+}

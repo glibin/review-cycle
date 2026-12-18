@@ -21,6 +21,8 @@ until the review comes back clean. Then `/simplify` tidies the result.
   the cause (simpler design or smaller scope) instead of yet another patch.
 - **Your decisions stick:** choices you make mid-loop are binding for every later review.
 - **Adjustable while running:** add rounds, change the severity threshold, resume a finished loop.
+- **Works the other way round too:** a [Codex plugin](#for-codex-claude-reviews-codexs-code) runs the same
+  loop with Codex implementing and **Claude reviewing**.
 
 Claude implements the task and ends its turn. A Stop hook then runs [Codex](https://github.com/openai/codex)
 as an independent reviewer, hands blocking findings back to Claude, and repeats until the review is clean
@@ -187,8 +189,9 @@ excluded from the reviewed diff.
 
 - The hook always prints valid JSON. On any internal error it lets Claude stop and drops the loop state
   (fail-open), so you are never trapped.
-- Codex runs under a watchdog: on `REVIEW_CYCLE_CODEX_TIMEOUT` its whole process group is stopped. If it
-  fails or times out, the hook retries once, then stops with the path to the log.
+- Codex runs under a watchdog: on `REVIEW_CYCLE_CODEX_TIMEOUT` its whole process group is stopped, and so
+  it is when the hook dies, even by SIGKILL. If it fails or times out, the hook retries once, then stops
+  with the path to the log.
 - If the hook itself fails or is killed, the loop is saved to `last-state.json`; continue it with
   `/review-cycle:start --resume`.
 - A loop belongs to the session that started it; other Claude sessions in the same project are not affected.
@@ -239,12 +242,58 @@ everything since the branch point, including uncommitted work.
 **Can I stop it?** `/review-cycle:cancel` at any time. If anything goes wrong inside the hook, it lets
 Claude stop rather than trapping the session.
 
+## For Codex: Claude reviews Codex's code
+
+The same loop is available as a **Codex plugin**, with the roles swapped: Codex implements the task and
+fixes the findings, and [Claude Code](https://claude.com/claude-code) (`claude -p`) is the independent
+reviewer and the supervisor.
+
+Requirements: Codex CLI with plugin hooks (0.178 or later), Claude Code installed and logged in (`claude`
+on `PATH`), plus `git`, `jq`, `perl`, `bash`.
+
+```
+codex plugin marketplace add glibin/review-cycle
+codex plugin add review-cycle@review-cycle
+```
+
+Codex runs plugin hooks only after you approve them: approve the review-cycle Stop hook when Codex asks
+(it asks again after each plugin update, because the plugin's files changed). Then, in a Codex session:
+
+```
+$review-cycle:start --max 3 Add rate limiting to the public API, with tests
+```
+
+Skills: `$review-cycle:start`, `$review-cycle:status`, `$review-cycle:set`, `$review-cycle:cancel`, with the
+same options as the Claude Code commands above (`--resume`, `--max`, `--severity`, `--final-check`,
+`--base`, `--model`, `--supervisor`).
+
+Differences from the Claude Code plugin:
+
+- The loop lives in `.review-cycle/` in the project root (git-ignored by its own `.gitignore`); the live
+  review stream is `.review-cycle/claude.log` (stream-JSON).
+- Claude reviews with read-only tools only: `Read`, `Grep`, `Glob` and read-only `git` and shell commands;
+  everything else is denied (`--permission-mode dontAsk`). It does not run your tests unless you allow it
+  with `REVIEW_CYCLE_CLAUDE_ALLOW`.
+- There is no `/simplify` step: the loop ends on the first clean review.
+- Settings: `REVIEW_CYCLE_CLAUDE_MODEL` (default: your Claude Code default model),
+  `REVIEW_CYCLE_CLAUDE_ALLOW` (more permission rules for the reviewer, separated by `;`, for example
+  `Bash(npm test:*);Bash(pytest:*)` to let it run tests), `REVIEW_CYCLE_CLAUDE_ARGS` (extra `claude`
+  arguments, split on spaces, for example `--effort high`), `REVIEW_CYCLE_CLAUDE_TIMEOUT` (default 1500 s). The supervisor runs
+  with `--effort high` unless `REVIEW_CYCLE_SUPERVISOR_ARGS` says otherwise. The other `REVIEW_CYCLE_*`
+  settings are shared. Set them in the environment you start Codex from.
+
 ## Development
 
 ```
 claude --plugin-dir ./plugins/review-cycle    # run Claude Code with the local copy
-bash tests/run.sh                             # state-machine tests with a fake codex
+bash tests/run.sh                             # state-machine tests for both plugins (fake reviewers)
+bash tools/sync-shared.sh                     # copy the shared core into the Codex plugin
 ```
+
+Both plugins share one core (`scripts/`, `prompts/`, `schemas/`). The source of truth is
+`plugins/review-cycle`; `tools/sync-shared.sh` copies it to `codex-plugins/review-cycle`, and CI fails if the
+copies differ. Everything host-specific (who reviews, paths, command names) is in each plugin's
+`scripts/host.sh`.
 
 After editing the plugin, run `/reload-plugins` in Claude Code.
 

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # review-cycle — supervisor: a meta-review of the whole loop (sourced by stop-hook.sh).
 #
-# Runs a separate Codex call that looks at ALL rounds (reviews + Claude's responses + trend)
+# Runs a separate reviewer call that looks at ALL rounds (reviews + the implementer's responses + trend)
 # and decides: continue | rethink | escalate | stop.
 #
 # Triggered only when it is likely to help (mode "auto"):
@@ -59,7 +59,7 @@ $(cat "$RUN_DIR/supervisor-$sj.md")
   done
   [ -n "$sups" ] && sups="## Your previous decisions in this loop
 
-Claude's responses below say how each was handled.
+$RC_IMPLEMENTER's responses below say how each was handled.
 $sups"
 
   for ((j = 1; j <= k; j++)); do
@@ -68,7 +68,7 @@ $sups"
 $(cat "$RUN_DIR/review-$j.md")
 "
     [ -f "$RUN_DIR/response-$j.md" ] && history="$history
-### Claude's response to review $j
+### $RC_IMPLEMENTER's response to review $j
 $(cat "$RUN_DIR/response-$j.md")
 "
   done
@@ -78,7 +78,7 @@ $(cat "$RUN_DIR/response-$j.md")
 $(cat "$RC_DIR/task.md")"
 
   diffstat="$(git -C "$PROJECT_DIR" diff --stat "$BASE" 2>/dev/null | tail -n 40)
-untracked files: $(git -C "$PROJECT_DIR" ls-files --others --exclude-standard 2>/dev/null | { grep -vc '^\.claude/review-cycle/' || true; })"
+untracked files: $(git -C "$PROJECT_DIR" ls-files --others --exclude-standard 2>/dev/null | awk -v p="$RC_DIR_REL/" 'index($0, p) != 1' | wc -l | tr -d ' ')"
 
   T_BASE="$BASE" T_TASK_SECTION="$task_section" T_TREND="$trend" T_DIFFSTAT="$diffstat" \
   T_DECISIONS_SECTION="$(decisions_section supervisor)" \
@@ -89,7 +89,7 @@ untracked files: $(git -C "$PROJECT_DIR" ls-files --others --exclude-standard 2>
 
 # run_supervisor <k> — returns 0 and sets SUP_* on success, 1 when skipped/failed (non-fatal).
 run_supervisor() {
-  local k="$1" prompt json md rc=0 started elapsed remaining timeout args=()
+  local k="$1" prompt json md rc=0 started elapsed remaining timeout
 
   # Stay inside the hook's own time budget (old sessions may still run with the 1800s timeout).
   remaining="$(hook_time_left)"
@@ -105,19 +105,11 @@ run_supervisor() {
   md="$RUN_DIR/supervisor-$k.md"
   build_supervisor_prompt "$k" "$prompt"
 
-  if [ -n "${REVIEW_CYCLE_SUPERVISOR_MODEL:-}" ]; then
-    args+=(-m "$REVIEW_CYCLE_SUPERVISOR_MODEL")
-  elif [ -n "$(st .model)" ]; then
-    args+=(-m "$(st .model)")
-  fi
-  # shellcheck disable=SC2206  # intentional word splitting of user-provided extra args
-  args+=(${REVIEW_CYCLE_SUPERVISOR_ARGS:--c model_reasoning_effort=\"high\"})
-
-  log "supervisor $k: starting codex ($SUP_REASON, timeout ${timeout}s)"
+  log "supervisor $k: starting $RC_REVIEWER_ID ($SUP_REASON, timeout ${timeout}s)"
   started=$(date +%s)
-  run_codex "$timeout" "$PLUGIN_ROOT/schemas/supervisor.schema.json" "$json" "$prompt" "$CODEX_LOG" "${args[@]}" || rc=$?
+  run_reviewer "$timeout" supervisor "$PLUGIN_ROOT/schemas/supervisor.schema.json" "$json" "$prompt" "$REVIEWER_LOG" || rc=$?
   elapsed=$(( $(date +%s) - started ))
-  cp "$CODEX_LOG" "$RUN_DIR/supervisor-$k.log" 2>/dev/null || true
+  cp "$REVIEWER_LOG" "$RUN_DIR/supervisor-$k.log" 2>/dev/null || true
 
   if [ "$rc" -ne 0 ] || ! jq -e '.decision | IN("continue","rethink","escalate","stop")' "$json" >/dev/null 2>&1; then
     log "supervisor $k: failed (exit $rc, ${elapsed}s) — continuing without it"

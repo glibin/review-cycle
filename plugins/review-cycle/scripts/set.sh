@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# review-cycle — change settings of the ACTIVE loop. Called by /review-cycle:set.
+# review-cycle — change settings of the ACTIVE loop. Called by the set command / skill.
 # The Stop hook re-reads state.json on every stop, so changes apply from the next step.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,8 +25,9 @@ while [ $# -gt 0 ]; do
       case "${2:-}" in auto|always|off) ;; *) die "--supervisor must be auto|always|off" ;; esac
       ARGS+=(--arg sup "$2"); FILTER="$FILTER | .supervisor = \$sup"; CHANGED=1; shift 2 ;;
     --no-supervisor)  FILTER="$FILTER | .supervisor = \"off\""; CHANGED=1; shift ;;
-    --simplify)       FILTER="$FILTER | .simplify = true"; CHANGED=1; shift ;;
-    --no-simplify)    FILTER="$FILTER | .simplify = false"; CHANGED=1; shift ;;
+    --simplify|--no-simplify)
+      [ "$RC_HAS_SIMPLIFY" = true ] || die "$1 is not available here (there is no simplify step)"
+      FILTER="$FILTER | .simplify = $( [ "$1" = --simplify ] && echo true || echo false )"; CHANGED=1; shift ;;
     --final-check)    FILTER="$FILTER | .final_check = true"; CHANGED=1; shift ;;
     --no-final-check) FILTER="$FILTER | .final_check = false"; CHANGED=1; shift ;;
     --project-dir)    PROJECT="${2:-}"; shift 2 ;;
@@ -39,7 +40,7 @@ rc_init_paths "$PROJECT"
 jq -e . "$STATE" >/dev/null 2>&1 || die "state file is corrupt: $STATE"
 
 summary() {
-  jq -r '"  phase:       \(.phase)\n  round:       \(.iteration)/\(.max_iterations)\n  blocking at: \(.min_severity)+\n  simplify:    \(.simplify)\n  final check: \(.final_check)\n  supervisor:  \(.supervisor // "auto")\(if (.supervisions // []) | length > 0 then " — " + ([.supervisions[] | "r\(.iteration): \(.decision)"] | join(", ")) else "" end)"' "$STATE"
+  jq -r --argjson s "$( [ "$RC_HAS_SIMPLIFY" = true ] && echo true || echo false )" '"  phase:       \(.phase)\n  round:       \(.iteration)/\(.max_iterations)\n  blocking at: \(.min_severity)+\n\(if $s then "  simplify:    \(.simplify)\n" else "" end)  final check: \(.final_check)\n  supervisor:  \(.supervisor // "auto")\(if (.supervisions // []) | length > 0 then " — " + ([.supervisions[] | "r\(.iteration): \(.decision)"] | join(", ")) else "" end)"' "$STATE"
 }
 
 if [ "$CHANGED" -eq 0 ]; then
@@ -62,8 +63,8 @@ log "set: $(jq -c '{max_iterations, min_severity, simplify, final_check}' "$STAT
 echo "review-cycle: settings updated (apply from the next step)"
 summary
 
-if pgrep -f "review-cycle/scripts/stop-hook.sh" >/dev/null 2>&1; then
-  echo "  note: a Codex review is running right now; its status text may still show the old values."
+if pgrep -f "$PLUGIN_ROOT/scripts/stop-hook.sh" >/dev/null 2>&1; then
+  echo "  note: a $RC_REVIEWER review is running right now; its status text may still show the old values."
 fi
 
 PHASE="$(jq -r .phase "$STATE")"
@@ -75,6 +76,7 @@ if [ "$PHASE" = "fixing" ] && [ "$NEW_MAX" -eq "$ITER" ]; then
   fi
 fi
 
+[ "$RC_HOST" = claude ] || exit 0
 cap="${CLAUDE_CODE_STOP_HOOK_BLOCK_CAP:-8}"
 need=$(( NEW_MAX + 4 ))
 if [ "$need" -gt "$cap" ]; then

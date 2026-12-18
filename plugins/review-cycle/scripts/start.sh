@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# review-cycle — create the loop state. Called by /review-cycle:start.
+# review-cycle — create the loop state. Called by the start command / skill.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
@@ -10,9 +10,9 @@ SEV="${REVIEW_CYCLE_MIN_SEVERITY:-medium}"
 SIMPLIFY="${REVIEW_CYCLE_SIMPLIFY:-true}"
 FINAL_CHECK="${REVIEW_CYCLE_FINAL_CHECK:-false}"
 SUPERVISOR="${REVIEW_CYCLE_SUPERVISOR:-auto}"
-MODEL="${REVIEW_CYCLE_CODEX_MODEL:-}"
+MODEL="$RC_REVIEW_MODEL_DEFAULT"
 BASE_REF="HEAD"
-SESSION="${CLAUDE_CODE_SESSION_ID:-}"
+SESSION="$(rc_host_session_id)"
 PROJECT="$PWD"
 RESUME=false
 MAX_SET=false
@@ -37,13 +37,14 @@ while [ $# -gt 0 ]; do
 done
 
 # A literal, unsubstituted placeholder means "unknown": the hook will claim the session.
-case "$SESSION" in *'${'*|*'$CLAUDE'*) SESSION="" ;; esac
+case "$SESSION" in *'${'*|*'$CLAUDE'*|*'$CODEX'*) SESSION="" ;; esac
+[ "$RC_HAS_SIMPLIFY" = true ] || SIMPLIFY=false
 
 [[ "$MAX" =~ ^[0-9]+$ ]] && [ "$MAX" -ge 1 ] && [ "$MAX" -le 20 ] || die "--max must be 1..20"
 case "$SEV" in critical|high|medium|low) ;; *) die "--severity must be critical|high|medium|low" ;; esac
 case "$SUPERVISOR" in auto|always|off) ;; *) die "--supervisor must be auto|always|off" ;; esac
 command -v jq >/dev/null    || die "jq is required (brew install jq)"
-command -v codex >/dev/null || die "codex CLI not found (npm i -g @openai/codex), then: codex login"
+missing="$(reviewer_check)" || die "$missing"
 command -v perl >/dev/null  || die "perl is required"
 
 cd "$PROJECT"
@@ -51,7 +52,7 @@ cd "$PROJECT"
 # ── --resume: continue the last finished loop (same run dir, history, decisions, task) ──
 if [ "$RESUME" = true ]; then
   rc_init_paths "$PROJECT"
-  [ -f "$STATE" ] && die "a review cycle is already active — use /review-cycle:set to change it"
+  [ -f "$STATE" ] && die "a review cycle is already active — use $RC_CMD_SET to change it"
   LAST="$RC_DIR/last-state.json"
   [ -f "$LAST" ] || die "nothing to resume: $LAST not found"
   ITER="$(jq -r '.iteration // 0' "$LAST")"
@@ -69,7 +70,7 @@ if [ "$RESUME" = true ]; then
 review-cycle resumed
   id:          $ID
   done so far: $ITER round(s): $(jq -r '[.history[] | .blocking] | map(tostring) | join(" → ")' "$STATE") blocking
-  next:        Codex review $(( ITER + 1 ))/$MAX when you end your turn
+  next:        $RC_REVIEWER review $(( ITER + 1 ))/$MAX when you end your turn
   response:    $RESP $( [ -s "$RESP" ] && echo "(exists)" || echo "(MISSING — write it first)")
   decisions:   $RC_DIR/decisions.md (kept)
 EOF
@@ -113,21 +114,24 @@ jq -n \
   > "$STATE"
 log "start id=$ID max=$MAX severity=$SEV simplify=$SIMPLIFY final_check=$FINAL_CHECK supervisor=$SUPERVISOR base=$BASE session=${SESSION:-<claim>}"
 
+SIMPLIFY_LINE=""
+[ "$RC_HAS_SIMPLIFY" = true ] && SIMPLIFY_LINE="  simplify:    $SIMPLIFY (only after a clean review)
+"
 cat <<EOF
 review-cycle started
   id:          $ID
   base:        ${BASE:0:12} ($BASE_REF)
   iterations:  up to $MAX review → fix round(s)
   blocking at: $SEV and above
-  simplify:    $SIMPLIFY (only after a clean review)
-  final check: $FINAL_CHECK
+${SIMPLIFY_LINE}  final check: $FINAL_CHECK
   supervisor:  $SUPERVISOR (auto = when blocking findings stop dropping, and on the last round)
   task file:   $RC_DIR/task.md
   decisions:   $RC_DIR/decisions.md (user choices made during the loop; binding for reviewers)
   artifacts:   $RC_DIR/runs/$ID/
-  codex live:  tail -f $CODEX_LOG
+  reviewer:    $RC_REVIEWER — live log: tail -f $REVIEWER_LOG
 EOF
 
+[ "$RC_HOST" = claude ] || exit 0
 blocks=$(( MAX + 4 ))
 cap="${CLAUDE_CODE_STOP_HOOK_BLOCK_CAP:-8}"
 if [ "$blocks" -gt "$cap" ]; then

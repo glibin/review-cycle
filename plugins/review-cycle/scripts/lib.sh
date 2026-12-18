@@ -1,15 +1,20 @@
 # shellcheck shell=bash
 # Shared helpers for review-cycle scripts.
 
-PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+# Always from this file's location: CLAUDE_PLUGIN_ROOT in the environment may belong to another plugin.
+PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=host.sh
+source "$PLUGIN_ROOT/scripts/host.sh"
+# Names for the prompt templates ({{IMPLEMENTER}}, {{REVIEWER}}).
+export T_IMPLEMENTER="$RC_IMPLEMENTER" T_REVIEWER="$RC_REVIEWER" T_TOOLS_NOTE="${RC_REVIEWER_TOOLS_NOTE:-}"
 
 rc_init_paths() {
   # $1 = project dir
   PROJECT_DIR="$1"
-  RC_DIR="$PROJECT_DIR/.claude/review-cycle"
+  RC_DIR="$PROJECT_DIR/$RC_DIR_REL"
   STATE="$RC_DIR/state.json"
   LOG="$RC_DIR/review-cycle.log"
-  CODEX_LOG="$RC_DIR/codex.log"
+  REVIEWER_LOG="$RC_DIR/$RC_REVIEWER_ID.log"
   HOLD="$RC_DIR/hold"
 }
 
@@ -41,36 +46,36 @@ changed_files() {
   } | sort -u
 }
 
-# run_codex <timeout_s> <schema> <out_json> <prompt_file> <log_file> [extra codex args...]
-# Read-only sandbox, prompt via stdin, structured output. Returns codex's exit code
-# (142 = timed out, 143 = stopped because the hook was killed).
-# Codex runs under watchdog.pl in its own process group, in the background, so that the hook's
-# signal trap can stop it at once (bash runs traps only after a foreground child exits).
-CODEX_PID=""
-run_codex() {
-  local timeout="$1" schema="$2" out="$3" prompt="$4" logf="$5" rc=0
-  shift 5
+# run_reviewer <timeout_s> <review|supervisor> <schema> <out_json> <prompt_file> <log_file>
+# Runs the reviewer CLI (host.sh: reviewer_argv) with the prompt on stdin and a structured JSON
+# answer in <out_json>. Returns its exit code (142 = timed out, 143 = stopped because the hook
+# was killed). It runs under watchdog.pl, in the background, so that the hook's signal trap can
+# stop it at once (bash runs traps only after a foreground child exits).
+REVIEWER_PID=""
+run_reviewer() {
+  local timeout="$1" kind="$2" schema="$3" out="$4" prompt="$5" logf="$6" rc=0
   rm -f "$out"
+  reviewer_argv "$kind" "$schema" "$out"
   (
     cd "$PROJECT_DIR" &&
-      GIT_OPTIONAL_LOCKS=0 exec perl "$PLUGIN_ROOT/scripts/watchdog.pl" "$timeout" \
-        codex exec -s read-only --ephemeral --color never \
-        --output-schema "$schema" -o "$out" "$@" - < "$prompt" > "$logf" 2>&1
+      REVIEW_CYCLE_NESTED=1 GIT_OPTIONAL_LOCKS=0 exec perl "$PLUGIN_ROOT/scripts/watchdog.pl" "$timeout" \
+        "${REVIEWER_ARGV[@]}" < "$prompt" > "$logf" 2>&1
   ) &
-  CODEX_PID=$!
-  wait "$CODEX_PID" || rc=$?
-  CODEX_PID=""
+  REVIEWER_PID=$!
+  wait "$REVIEWER_PID" || rc=$?
+  REVIEWER_PID=""
+  if [ "$rc" -eq 0 ]; then reviewer_extract "$logf" "$out" || rc=1; fi
   return "$rc"
 }
 
-# hook_time_left — seconds left before Claude Code kills this hook (hooks.json timeout),
+# hook_time_left — seconds left before the host (Claude Code / Codex) kills this hook (hooks.json timeout),
 # keeping a margin to write the result.
 hook_time_left() {
   echo $(( ${REVIEW_CYCLE_HOOK_TIMEOUT:-1800} - ($(date +%s) - HOOK_STARTED) - 90 ))
 }
 
 # decisions_section <review|supervisor> — binding user decisions made during the loop.
-# Claude appends them to .claude/review-cycle/decisions.md; reviewers and the supervisor read them.
+# The implementer appends them to <RC_DIR>/decisions.md; reviewers and the supervisor read them.
 decisions_section() {
   [ -s "$RC_DIR/decisions.md" ] || return 0
   printf '## Binding user decisions (made during this loop)\n\n%s\n\n' "$(cat "$RC_DIR/decisions.md")"

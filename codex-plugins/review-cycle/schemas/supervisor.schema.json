@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decision", "confidence", "pattern", "complexity_assessment", "root_cause", "simplifications", "recommendation", "question_for_user", "rationale"],
+  "properties": {
+    "decision": { "type": "string", "enum": ["continue", "rethink", "escalate", "stop"] },
+    "confidence": { "type": "string", "enum": ["low", "medium", "high"] },
+    "pattern": { "type": "string" },
+    "complexity_assessment": { "type": "string" },
+    "root_cause": { "type": "string" },
+    "simplifications": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "proposal", "eliminates", "user_impact"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["scope_cut", "architecture", "removal"] },
+          "proposal": { "type": "string" },
+          "eliminates": { "type": "string" },
+          "user_impact": { "type": "string" }
+        }
+      }
+    },
+    "recommendation": { "type": "string" },
+    "question_for_user": { "type": "string" },
+    "rationale": { "type": "string" }
+  }
+}

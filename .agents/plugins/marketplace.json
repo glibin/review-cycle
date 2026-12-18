@@ -1,0 +1,20 @@
+{
+  "name": "review-cycle",
+  "interface": {
+    "displayName": "Review Cycle"
+  },
+  "plugins": [
+    {
+      "name": "review-cycle",
+      "source": {
+        "source": "local",
+        "path": "./codex-plugins/review-cycle"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

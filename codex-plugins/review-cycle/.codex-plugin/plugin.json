@@ -1,0 +1,44 @@
+{
+  "name": "review-cycle",
+  "version": "0.6.0",
+  "description": "Automated code review loop for Codex: Claude reviews every change, Codex fixes the findings, up to N rounds; a supervisor catches non-converging loops and proposes simpler designs.",
+  "author": {
+    "name": "Vitaly Glibin",
+    "url": "https://github.com/glibin"
+  },
+  "homepage": "https://github.com/glibin/review-cycle",
+  "repository": "https://github.com/glibin/review-cycle",
+  "license": "MIT",
+  "keywords": [
+    "code-review",
+    "review-loop",
+    "claude",
+    "claude-code",
+    "second-opinion",
+    "cross-model-review",
+    "ai-code-review",
+    "stop-hook",
+    "hooks",
+    "automation",
+    "quality",
+    "supervisor"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Review Cycle: Claude review loop",
+    "shortDescription": "Claude reviews Codex's code",
+    "longDescription": "Codex implements a task, Claude reviews the diff, Codex fixes the findings, and the loop repeats up to N rounds until the review is clean. A supervisor steps in when the findings stop shrinking: it proposes a simpler design, asks you a question, or stops the loop. Decisions you make mid-loop are binding for later reviews.",
+    "developerName": "Vitaly Glibin",
+    "category": "Developer Tools",
+    "capabilities": ["Read", "Write"],
+    "websiteURL": "https://github.com/glibin/review-cycle",
+    "supportURL": "https://github.com/glibin/review-cycle/issues",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png",
+    "defaultPrompt": [
+      "$review-cycle:start --max 3 Add input validation to the signup form",
+      "$review-cycle:start review the changes already in the working tree"
+    ],
+    "brandColor": "#D97757"
+  }
+}
