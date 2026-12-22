@@ -132,20 +132,43 @@ fi
 # ── review ─────────────────────────────────────────────────────────────
 # Size of the change now: insertions + deletions vs base, plus lines of new (untracked) files.
 diff_lines() {
-  local tracked untracked=0 f
+  local tracked untracked
   tracked=$(git -C "$PROJECT_DIR" diff --numstat "$BASE" 2>/dev/null | awk -v p="$RC_DIR_REL/" '$1 != "-" && index($3, p) != 1 {s += $1 + $2} END {print s + 0}')
-  while IFS= read -r f; do
-    case "$f" in "$RC_DIR_REL"/*) continue ;; esac
-    [ -f "$PROJECT_DIR/$f" ] && untracked=$(( untracked + $(wc -l < "$PROJECT_DIR/$f" | tr -d ' ') ))
-  done < <(git -C "$PROJECT_DIR" ls-files --others --exclude-standard 2>/dev/null)
-  echo $(( tracked + untracked ))
+  untracked=$(new_untracked | ( cd "$PROJECT_DIR" && perl -ne \
+    'chomp; next unless -f $_ && open(my $fh, "<", $_); $n++ while <$fh>; END { print $n + 0 }' ))
+  echo $(( tracked + ${untracked:-0} ))
 }
 
-reviewable_files() { changed_files "$BASE" | awk -v p="$RC_DIR_REL/" 'index($0, p) != 1'; }
+reviewable_files() { changed_files "$BASE"; }
+
+# The "Changed files" list of the review prompt. A huge change is cut to the first
+# REVIEW_CYCLE_MAX_LISTED_FILES entries; the full list goes to <run dir>/files-<k>.txt.
+changed_files_section() {
+  local k="$1" all n limit="${REVIEW_CYCLE_MAX_LISTED_FILES:-200}" pre untracked
+  untracked="$(new_untracked)"
+  all="$(
+    {
+      git -C "$PROJECT_DIR" -c core.quotePath=false diff --name-only "$BASE" 2>/dev/null \
+        | awk -v p="$RC_DIR_REL/" 'index($0, p) != 1'
+      [ -n "$untracked" ] && printf '%s\n' "$untracked" | sed 's/$/ (new, untracked)/'
+    } | sort -u
+  )"
+  n=$(printf '%s\n' "$all" | grep -c .)
+  if [ "$n" -gt "$limit" ]; then
+    printf '%s\n' "$all" > "$RUN_DIR/files-$k.txt"
+    printf '%s\n' "$all" | head -n "$limit" | sed 's/^/  - /'
+    printf '  - … and %s more: the full list is in %s\n' "$((n - limit))" "$RUN_DIR/files-$k.txt"
+  else
+    printf '%s\n' "$all" | sed 's/^/  - /'
+  fi
+  pre="$(preexisting_untracked_count)"
+  [ "$pre" -gt 0 ] && printf '\n%s untracked file(s) already existed, unchanged, when the loop started: they are not part of\nthe change and are not listed. Do not review them.\n' "$pre"
+  return 0
+}
 
 build_prompt() {
   local k="$1" out="$2" files history="" j
-  files="$(reviewable_files | sed 's/^/  - /')"
+  files="$(changed_files_section "$k")"
 
   local task_section=""
   if [ -s "$RC_DIR/task.md" ]; then
@@ -234,19 +257,24 @@ run_review() {
     local failures
     failures=$(( $(st .failures | sed 's/^$/0/') + 1 ))
     st_update --argjson f "$failures" '.failures = $f'
-    local tail_log
-    tail_log="$(tail -n 15 "$REVIEWER_LOG" 2>/dev/null | cut -c1-400)"
-    [ "$rc" -eq 142 ] && tail_log="(timed out after ${timeout}s)
-$tail_log"
+    local reason
+    reason="$(reviewer_error "$REVIEWER_LOG")"
+    [ -n "$reason" ] || reason="(no output)"
+    [ "$rc" -eq 142 ] && reason="timed out after ${timeout}s
+$reason"
+    log "review $LBL: failure: $(printf '%s' "$reason" | tr '\n' ' ' | cut -c1-500)"
     if [ "$failures" -ge 2 ]; then
-      finish "review-cycle: $RC_REVIEWER review $k failed twice (exit $rc) — loop stopped. Log: $RUN_DIR/$RC_REVIEWER_ID-$k.log"
+      finish "review-cycle: $RC_REVIEWER review $k failed twice (exit $rc) — loop stopped.
+$reason
+Log: $RUN_DIR/$RC_REVIEWER_ID-$k.log
+Fix the cause, then continue with: $RC_CMD_START --resume"
     fi
-    block "review-cycle: $RC_REVIEWER review $LBL failed (exit $rc, ${elapsed}s). Last log lines:
+    block "review-cycle: $RC_REVIEWER review $LBL failed (exit $rc, ${elapsed}s):
 
-$tail_log
+$reason
 
-Do not try to run $RC_REVIEWER yourself. Reply with one short line and stop — the hook will retry once automatically." \
-      "review-cycle: $RC_REVIEWER review $k failed, will retry once"
+Do not try to run $RC_REVIEWER yourself. Reply with one short line (include the error above, so the user sees it) and stop — the hook will retry once automatically." \
+      "review-cycle: $RC_REVIEWER review $k failed, will retry once: $(printf '%s' "$reason" | head -n 1 | cut -c1-200)"
   fi
 
   thr=$(severity_rank "$MIN_SEV")

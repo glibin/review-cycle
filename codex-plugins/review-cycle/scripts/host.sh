@@ -80,3 +80,15 @@ reviewer_extract() {
   fi
   printf '%s' "$result" | jq '.structured_output' > "$2"
 }
+
+# reviewer_error <log> — why a run failed, in a few lines, for the user: reviewer_extract's
+# diagnosis, else the error text of the "result" event ("Failed to authenticate…"), else the end
+# of the non-JSON output (stderr).
+reviewer_error() {
+  local msg
+  msg="$(grep -F '[review-cycle]' "$1" 2>/dev/null | tail -n 1)"
+  [ -n "$msg" ] || msg="$(jq -R -r 'fromjson? | select(type == "object" and .type == "result" and .is_error == true)
+    | (.result // .subtype // "error") | tostring | gsub("\n"; " ")' "$1" 2>/dev/null | tail -n 1)"
+  [ -n "$msg" ] || msg="$(grep -v '^{' "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 8)"
+  printf '%s\n' "$msg" | cut -c1-500
+}

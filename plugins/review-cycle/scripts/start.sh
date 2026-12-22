@@ -56,7 +56,12 @@ if [ "$RESUME" = true ]; then
   LAST="$RC_DIR/last-state.json"
   [ -f "$LAST" ] || die "nothing to resume: $LAST not found"
   ITER="$(jq -r '.iteration // 0' "$LAST")"
-  [ "$MAX_SET" = true ] || MAX=$(( ITER + 1 ))
+  # Default: one more round after a loop that used up its rounds; the old limit after one that
+  # stopped early (the reviewer failed, the hook was killed).
+  PREV_MAX="$(jq -r '.max_iterations // 0' "$LAST")"
+  if [ "$MAX_SET" != true ]; then
+    if [ "$ITER" -lt "$PREV_MAX" ]; then MAX="$PREV_MAX"; else MAX=$(( ITER + 1 )); fi
+  fi
   [ "$MAX" -gt "$ITER" ] || die "--max must be greater than the rounds already done ($ITER)"
   jq --arg sid "$SESSION" --argjson max "$MAX" \
     '.phase = (if (.iteration // 0) == 0 then "implementing" else "fixing" end)
@@ -66,12 +71,16 @@ if [ "$RESUME" = true ]; then
   ID="$(jq -r .id "$STATE")"
   log "resume id=$ID after round $ITER, max=$MAX"
   RESP="$RC_DIR/runs/$ID/response-$ITER.md"
+  DONE="none"
+  [ "$ITER" -gt 0 ] && DONE="$ITER round(s): $(jq -r '[.history[] | .blocking] | map(tostring) | join(" → ")' "$STATE") blocking"
+  RESP_LINE=""
+  [ "$ITER" -gt 0 ] && RESP_LINE="
+  response:    $RESP $( [ -s "$RESP" ] && echo "(exists)" || echo "(MISSING — write it first)")"
   cat <<EOF
 review-cycle resumed
   id:          $ID
-  done so far: $ITER round(s): $(jq -r '[.history[] | .blocking] | map(tostring) | join(" → ")' "$STATE") blocking
-  next:        $RC_REVIEWER review $(( ITER + 1 ))/$MAX when you end your turn
-  response:    $RESP $( [ -s "$RESP" ] && echo "(exists)" || echo "(MISSING — write it first)")
+  done so far: $DONE
+  next:        $RC_REVIEWER review $(( ITER + 1 ))/$MAX when you end your turn${RESP_LINE}
   decisions:   $RC_DIR/decisions.md (kept)
 EOF
   exit 0
@@ -113,9 +122,15 @@ jq -n \
     base: $base, model: $model, failures: 0, nudges: 0, history: [], started_at: $started}' \
   > "$STATE"
 log "start id=$ID max=$MAX severity=$SEV simplify=$SIMPLIFY final_check=$FINAL_CHECK supervisor=$SUPERVISOR base=$BASE session=${SESSION:-<claim>}"
+# Untracked files lying around now are not part of the change (unless they change): see new_untracked.
+untracked_fingerprints > "$RC_DIR/runs/$ID/untracked-at-start.txt"
+PRE_UNTRACKED=$(grep -c . "$RC_DIR/runs/$ID/untracked-at-start.txt" || true)
 
 SIMPLIFY_LINE=""
 [ "$RC_HAS_SIMPLIFY" = true ] && SIMPLIFY_LINE="  simplify:    $SIMPLIFY (only after a clean review)
+"
+UNTRACKED_LINE=""
+[ "${PRE_UNTRACKED:-0}" -gt 0 ] && UNTRACKED_LINE="  untracked:   $PRE_UNTRACKED file(s) already there — not reviewed unless they change
 "
 cat <<EOF
 review-cycle started
@@ -128,7 +143,7 @@ ${SIMPLIFY_LINE}  final check: $FINAL_CHECK
   task file:   $RC_DIR/task.md
   decisions:   $RC_DIR/decisions.md (user choices made during the loop; binding for reviewers)
   artifacts:   $RC_DIR/runs/$ID/
-  reviewer:    $RC_REVIEWER — live log: tail -f $REVIEWER_LOG
+${UNTRACKED_LINE}  reviewer:    $RC_REVIEWER — live log: tail -f $REVIEWER_LOG
 EOF
 
 [ "$RC_HOST" = claude ] || exit 0

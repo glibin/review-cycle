@@ -1,6 +1,6 @@
 {
   "name": "review-cycle",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Automated code review loop for Codex: Claude reviews every change, Codex fixes the findings, up to N rounds; a supervisor catches non-converging loops and proposes simpler designs.",
   "author": {
     "name": "Vitaly Glibin",

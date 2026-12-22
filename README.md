@@ -87,7 +87,10 @@ If you also use another plugin with a review Stop hook, disable it so the two do
 | `--model M` | | Codex model (`codex exec -m`) |
 
 The reviewed change is `git diff <base>` plus untracked files: committed, staged and unstaged work, and new
-files. With `--base main` you get the whole branch, including uncommitted changes.
+files. With `--base main` you get the whole branch, including uncommitted changes. Untracked files that
+already existed when the loop started (build output or dependencies that are not git-ignored) are left out
+unless they change during the loop, and a huge change lists only its first 200 files in the prompt
+(`REVIEW_CYCLE_MAX_LISTED_FILES`), with the full list in a file next to it.
 
 ## How it works
 
@@ -173,6 +176,7 @@ Environment variables (for example in `settings.json` → `"env"`). Command opti
 | `REVIEW_CYCLE_SUPERVISOR_MODEL` | | supervisor model (defaults to the review model) |
 | `REVIEW_CYCLE_SUPERVISOR_ARGS` | `-c model_reasoning_effort="high"` | extra supervisor args |
 | `REVIEW_CYCLE_SUPERVISOR_TIMEOUT` | 600 | seconds for the supervisor |
+| `REVIEW_CYCLE_MAX_LISTED_FILES` | 200 | changed files listed in the review prompt (the rest go to `runs/<id>/files-<k>.txt`) |
 | `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` | 8 | Claude Code's limit on consecutive Stop-hook blocks |
 
 ## Files

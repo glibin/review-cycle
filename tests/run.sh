@@ -64,6 +64,10 @@ case "${FAKE:-clean}" in
   clean)  emit '{"verdict":"approve","summary":"ok","findings":[{"severity":"low","file":"a.txt","line":1,"title":"nit","details":"d","suggested_fix":"f"}]}' ;;
   issues) emit '{"verdict":"needs_changes","summary":"bugs","findings":[{"severity":"high","file":"a.txt","line":1,"title":"Bug one","details":"d","suggested_fix":"f"},{"severity":"medium","file":"a.txt","line":2,"title":"Bug two","details":"d","suggested_fix":"f"}]}' ;;
   noresult) echo '{"type":"result","subtype":"error_max_turns","is_error":true}' ;;
+  authfail) if [ "$me" = codex ]; then echo "Error: Not logged in (LOGIN-EXPIRED)." >&2
+            else echo '{"type":"system","subtype":"init"}'
+                 echo '{"type":"result","subtype":"success","is_error":true,"result":"Failed to authenticate: LOGIN-EXPIRED.\nRun claude auth login"}'
+            fi; exit 1 ;;
   fail)   echo "boom" >&2; exit 3 ;;
   hang)   # like the npm launcher: a wrapper whose real work runs in a child process
           sleep 300 & echo "$! $$" > "$FAKE_PIDS"; wait ;;
@@ -96,7 +100,9 @@ hook_env() { if [ "$HOST" = claude ]; then exec env CLAUDE_PROJECT_DIR="$REPO" "
 hook() { OUT="$(hook_input | (hook_env bash "$ROOT/scripts/stop-hook.sh"))"; }
 decision() { printf '%s' "$OUT" | jq -r '.decision // "allow"'; }
 reason_has() { printf '%s' "$OUT" | jq -r '(.reason // "") + (.systemMessage // "")' | grep -q -- "$1"; }
+reason_has_text() { printf '%s' "$OUT" | grep -qF -- "$1"; }
 phase() { jq -r .phase "$RC/state.json"; }
+state_file() { if [ -f "$RC/state.json" ]; then echo "$RC/state.json"; else echo "$RC/last-state.json"; fi; }
 respond() { printf 'F1 fixed\nF2 fixed\n' > "$RC/runs/$(jq -r .id "$RC/state.json")/response-$1.md"; }
 
 echo "review-cycle tests — $HOST plugin (reviewer: fake $REVIEWER)"
@@ -178,6 +184,17 @@ if [ "$HOST" = codex ]; then
   check "claude without structured output → counted as a failure" reason_has "will retry once"
 fi
 
+# 5a. the reason of a failure reaches the agent and the user; --resume keeps the old limit
+new_repo authfail
+start --max 3 >/dev/null
+FAKE=authfail hook
+check "failure reason in the retry message" reason_has "LOGIN-EXPIRED"
+FAKE=authfail hook
+check "failure reason in the final message" reason_has "LOGIN-EXPIRED"
+check "final message suggests --resume" reason_has "\-\-resume"
+start --resume >/dev/null
+check "resume after a failed first review keeps max 3" [ "$(jq -r '"\(.phase):\(.max_iterations)"' "$RC/state.json")" = "implementing:3" ]
+
 # 5b. the reviewer runs this plugin's hook too (nested agent) → it must stay out of the way
 new_repo nested
 start >/dev/null
@@ -190,6 +207,36 @@ git -C "$REPO" checkout -q a.txt
 start >/dev/null
 hook
 check "no changes → finish" reason_has "nothing to review"
+
+# 6b. untracked files that were there before the loop are not part of the change
+new_repo preuntracked
+git -C "$REPO" checkout -q a.txt
+mkdir -p "$REPO/build" && printf 'old\n' > "$REPO/build/old.js"
+start >/dev/null
+hook
+check "only pre-existing untracked files → nothing to review" reason_has "nothing to review"
+
+new_repo untracked
+mkdir -p "$REPO/build" && printf 'old\n' > "$REPO/build/old.js" && printf 'keep\n' > "$REPO/build/touched.js"
+OUT="$(start)"
+check "start reports pre-existing untracked files" reason_has_text "2 file(s) already there"
+ID="$(jq -r .id "$RC/state.json")"; P="$RC/runs/$ID/prompt-1.md"
+printf 'new\n' > "$REPO/new.txt"; printf 'changed more\n' > "$REPO/build/touched.js"
+FAKE=clean hook
+check "new untracked file listed as new" grep -qF -- "- new.txt (new, untracked)" "$P"
+check "changed pre-existing untracked file listed" grep -qF "build/touched.js" "$P"
+check "unchanged pre-existing untracked file not listed" bash -c "! grep -qF 'build/old.js' '$P'"
+check "prompt says pre-existing untracked files are excluded" grep -qF "1 untracked file(s) already existed" "$P"
+check "change size counts new untracked lines only" [ "$(jq '.history[0].lines' "$(state_file)")" = 3 ]
+
+new_repo many
+for i in 1 2 3 4 5; do printf 'x\n' > "$REPO/f$i.txt"; done
+start >/dev/null
+ID="$(jq -r .id "$RC/state.json")"
+git -C "$REPO" add f1.txt f2.txt f3.txt f4.txt f5.txt   # now tracked, still uncommitted: part of the change
+REVIEW_CYCLE_MAX_LISTED_FILES=3 FAKE=clean hook
+check "huge change: the list in the prompt is cut" grep -qF "… and 3 more" "$RC/runs/$ID/prompt-1.md"
+check "huge change: the full list is in files-1.txt" [ "$(grep -c . "$RC/runs/$ID/files-1.txt")" = 6 ]
 
 # 7. supervisor: escalate pauses the loop, rethink grants a bonus round, stop reports
 new_repo sup

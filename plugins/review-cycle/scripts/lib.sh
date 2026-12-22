@@ -37,12 +37,43 @@ severity_rank() {
   case "$1" in critical) echo 4 ;; high) echo 3 ;; medium) echo 2 ;; low) echo 1 ;; *) echo 2 ;; esac
 }
 
-# Files changed vs base: committed + staged + unstaged + untracked.
+# Untracked, non-ignored files outside the loop dir, one "<size>:<mtime> <path>" line each
+# ("-" when the file cannot be stat'ed).
+untracked_fingerprints() {
+  git -C "$PROJECT_DIR" -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null \
+    | awk -v p="$RC_DIR_REL/" 'index($0, p) != 1' \
+    | ( cd "$PROJECT_DIR" && perl -MTime::HiRes=lstat -ne \
+        'chomp; my @s = lstat($_); print((@s ? "$s[7]:$s[9]" : "-"), " $_\n")' )
+}
+
+# Untracked files that are part of the change: start.sh snapshots the untracked files of the
+# project (untracked-at-start.txt), and those still unchanged (same size and mtime) are left out,
+# so build output or dependencies that were already lying around are not reviewed.
+new_untracked() {
+  local snap
+  snap="$(run_dir)/untracked-at-start.txt"
+  if [ -s "$snap" ]; then
+    untracked_fingerprints | awk 'NR == FNR { seen[$0] = 1; next } !($0 in seen) { sub(/^[^ ]* /, ""); print }' "$snap" -
+  else
+    untracked_fingerprints | sed 's/^[^ ]* //'
+  fi
+}
+
+# Number of untracked files that existed unchanged when the loop started.
+preexisting_untracked_count() {
+  local snap
+  snap="$(run_dir)/untracked-at-start.txt"
+  [ -s "$snap" ] || { echo 0; return; }
+  untracked_fingerprints | awk 'NR == FNR { seen[$0] = 1; next } ($0 in seen) { n++ } END { print n + 0 }' "$snap" -
+}
+
+# Files changed vs base: committed + staged + unstaged + new untracked (outside the loop dir).
 changed_files() {
   local base="$1"
   {
-    git -C "$PROJECT_DIR" diff --name-only "$base" 2>/dev/null
-    git -C "$PROJECT_DIR" ls-files --others --exclude-standard 2>/dev/null
+    git -C "$PROJECT_DIR" -c core.quotePath=false diff --name-only "$base" 2>/dev/null \
+      | awk -v p="$RC_DIR_REL/" 'index($0, p) != 1'
+    new_untracked
   } | sort -u
 }
 

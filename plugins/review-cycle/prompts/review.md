@@ -5,7 +5,7 @@ repository. Review ONLY that change. You have read-only access: do not try to mo
 
 - Base commit: `{{BASE}}`
 - See the change with: `git diff {{BASE}}` (committed + uncommitted work since base)
-- Untracked new files are part of the change too: `git ls-files --others --exclude-standard`
+- New untracked files are part of the change too, but `git diff` does not show them: read them directly.
 - Changed files right now:
 {{CHANGED_FILES}}
 

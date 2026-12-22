@@ -43,3 +43,12 @@ reviewer_argv() {
 
 # reviewer_extract <log> <out_json> — Codex already wrote <out_json> itself.
 reviewer_extract() { return 0; }
+
+# reviewer_error <log> — why a run failed, in a few lines, for the user ("Error: Not logged in…",
+# "ERROR: unexpected status 401…"); the end of the log when there is no error line.
+reviewer_error() {
+  local lines
+  lines="$(grep -E '^(\[[^]]*\] )?(ERROR|Error)[:[:space:]]' "$1" 2>/dev/null | tail -n 3)"
+  [ -n "$lines" ] || lines="$(grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail -n 8)"
+  printf '%s\n' "$lines" | cut -c1-300
+}

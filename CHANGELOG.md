@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.1 — 2026-12-22
+
+Fixes found in real use (Codex plugin, Claude reviewer with an expired login):
+
+- When a review fails, the agent and the user now see why: the reviewer's error (for example
+  `Failed to authenticate… Run claude auth login` or `Error: Not logged in`) is in the retry message,
+  in the final message and in `review-cycle.log`. Before, the final message only said "failed twice
+  (exit 1)" and the reason was buried in a JSON log.
+- `--resume` after a loop that stopped early (the reviewer failed, the hook was killed) keeps the old
+  round limit; after a loop that used up its rounds it still adds one round.
+- Untracked files that already exist when the loop starts (build output, dependencies that are not
+  git-ignored) are no longer part of the reviewed change unless they change during the loop. A folder
+  like `node_modules` had put more than 11,000 paths into the review prompt.
+- The file list in the review prompt is capped at 200 entries (`REVIEW_CYCLE_MAX_LISTED_FILES`); the
+  full list goes to `runs/<id>/files-<k>.txt`. New untracked files are marked as such.
+
 ## 0.6.0 — 2026-12-18
 
 - **Codex plugin** (`codex-plugins/review-cycle`): the same loop with the roles swapped. Codex implements,

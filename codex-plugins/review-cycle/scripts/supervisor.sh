@@ -78,7 +78,7 @@ $(cat "$RUN_DIR/response-$j.md")
 $(cat "$RC_DIR/task.md")"
 
   diffstat="$(git -C "$PROJECT_DIR" diff --stat "$BASE" 2>/dev/null | tail -n 40)
-untracked files: $(git -C "$PROJECT_DIR" ls-files --others --exclude-standard 2>/dev/null | awk -v p="$RC_DIR_REL/" 'index($0, p) != 1' | wc -l | tr -d ' ')"
+new untracked files: $(new_untracked | grep -c .)"
 
   T_BASE="$BASE" T_TASK_SECTION="$task_section" T_TREND="$trend" T_DIFFSTAT="$diffstat" \
   T_DECISIONS_SECTION="$(decisions_section supervisor)" \
